@@ -11,6 +11,7 @@ import { connectProcoreSidePanel, isEmbedded } from './procore';
 import { materialLineAmount } from './materials';
 import ProjectPicker, { recentProjects } from './ProjectPicker';
 import InvoicePanel from './InvoicePanel.jsx';
+import InstallerRates from './InstallerRates.jsx';
 import DeleteRunDialog from './DeleteRunDialog.jsx';
 
 const MODE_LABEL = { tm: 'T&M', fixed_price: 'Fixed-Price', non_billable: 'Not Billable' };
@@ -676,7 +677,11 @@ export default function App({ user, onSignOut }) {
       tmGroupBy: ps?.tmGroupBy || '',
       dcGroupBy: ps?.dcGroupBy || '',
       cmGroupBy: ps?.cmGroupBy || '',
-      defaultPrimeContractId: ps?.defaultPrimeContractId || ''
+      defaultPrimeContractId: ps?.defaultPrimeContractId || '',
+      installerRates: (ps?.installerRates || []).map(p => ({
+        partyId: p.partyId, name: p.name,
+        regular: p.regular ?? '', overtime: p.overtime ?? '', double_time: p.double_time ?? ''
+      }))
     };
   }
 
@@ -862,9 +867,17 @@ export default function App({ user, onSignOut }) {
   // Actual default $/hr per time type in the current selection (from the
   // resolved rate table, before any override) — shown so the override field
   // isn't asking the user to guess what they're overriding away from.
+  // People with their own installer rate (Project Settings) aren't touched by
+  // the override, so they don't set the "default" shown either.
   const defaultRateByType = {};
+  const ownRateTypes = new Map(); // worker name → time types they have their own rate for
   for (const t of checkedTickets) {
     for (const l of t.unbilledLines) {
+      if (l.ownRate) {
+        if (!ownRateTypes.has(l.workerName)) ownRateTypes.set(l.workerName, new Set());
+        ownRateTypes.get(l.workerName).add(TIME_TYPE_LABEL[l.timeType] || l.timeType);
+        continue;
+      }
       if (l.rate != null && !(l.timeType in defaultRateByType)) defaultRateByType[l.timeType] = l.rate;
     }
   }
@@ -2705,6 +2718,16 @@ export default function App({ user, onSignOut }) {
                 })}
               </div>
 
+              <InstallerRates
+                value={settingsForm.installerRates}
+                onChange={v => updateSettingsForm('installerRates', v)}
+                tickets={tickets}
+                projectId={projectId}
+                fallbackRates={Object.fromEntries(['regular', 'overtime', 'double_time'].map(tt => [
+                  tt, settingsForm.rates[tt] !== '' ? settingsForm.rates[tt] : projectSettings?.rates?.[tt]?.company
+                ]))}
+              />
+
               <div className="settings-section-header">Markup</div>
               <MarkupFields
                 label="Direct costs"
@@ -3520,6 +3543,14 @@ export default function App({ user, onSignOut }) {
                                 </label>
                               ))}
                             </div>
+                            {ownRateTypes.size > 0 && (
+                              <div className="settings-hint">
+                                Not applied to {[...ownRateTypes.entries()]
+                                  .sort(([a], [b]) => a.localeCompare(b))
+                                  .map(([name, types]) => `${name} (${[...types].join(', ')})`)
+                                  .join('; ')} — own rate in Project Settings.
+                              </div>
+                            )}
                           </div>
                         )}
                       </>

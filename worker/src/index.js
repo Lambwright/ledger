@@ -13,6 +13,7 @@
 //   NEON_DATABASE_URL       — Neon connection string (postgres://user:pass@host/db)
 //   LEDGER_SERVICE_KEY      — shared secret our own apps send back to us,
 //                             so this isn't an open proxy for anyone who finds the URL.
+//   LEDGER_ALERTS_KEY       — Power Automate's key for /alerts/wrong-sub-job only.
 //
 // The Procore sidebar authenticates with an Einbau ID token instead
 // (Authorization: Bearer — LEDGER must be ticked in HELM). Since 2026-09-28;
@@ -30,7 +31,7 @@ import {
   invoiceExistingChangeOrder,
   listCommitments, commitmentLineDetail, previewCommitmentBilling, generateCommitmentInvoice, pushCommitmentToDraftCO,
   revertCommitment,
-  revertMaterial, listBudgetCodes, billingContext
+  revertMaterial, listBudgetCodes, billingContext, listProjectPeople
 } from './app.js';
 import {
   handleProcoreWebhook, refreshIfStale, refreshProjectSnapshot, refreshProjectCounts, saveProjectCounts, projectSourceRecords,
@@ -41,6 +42,7 @@ import { queueReconcile, queueState, cancelQueued, queuedConflicts, reconcileDig
 import { can, READ_ACTIONS, UNDO_ACTIONS, NO_ACCESS_MESSAGE } from './roles.js';
 import { getPrefs, savePref } from './prefs.js';
 import { pushFinancialsToCrm, handleCrmRefresh } from './crm.js';
+import { handleSubJobAlerts } from './subjob_alerts.js';
 import { listSharedViews, saveSharedView, deleteSharedView } from './views.js';
 import { watchRefusals, einbauAppHeader, clientHeaders } from './security.js';
 import { monthFigures } from './hours.js';
@@ -471,6 +473,12 @@ async function handleAction(env, body, ctx) {
   }
 
   // The project's budgeted budget codes — the T&M material code dropdown.
+  // Project Directory people, for adding an installer rate (Project Settings).
+  if (action === 'list_project_people') {
+    const { project_id } = body;
+    if (!project_id) return json({ error: 'project_id is required' }, 400);
+    return json({ people: await listProjectPeople(env, { projectId: project_id }) }, 200);
+  }
   if (action === 'list_budget_codes') {
     const { project_id } = body;
     if (!project_id) return json({ error: 'project_id is required' }, 400);
@@ -1064,6 +1072,10 @@ const worker = {
     // Procore never sees failures and no Einbau data leaves for a vendor.
     if (path === '/crm/project-financials/refresh') {
       return handleCrmRefresh(request, env);
+    }
+    // Power Automate's morning check for time on retired sub jobs (subjob_alerts.js).
+    if (path === '/alerts/wrong-sub-job') {
+      return handleSubJobAlerts(request, env);
     }
     if (path === '/procore-webhook-parked') {
       return new Response(null, { status: 204 });

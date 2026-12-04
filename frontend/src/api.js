@@ -434,6 +434,11 @@ export function deleteLedgerRun({ tenantId, projectId, invoiceId, changeOrderId 
   return callAction('delete_ledger_run', { tenant_id: tenantId, project_id: projectId, invoice_id: invoiceId || null, change_order_id: changeOrderId || null });
 }
 
+// Project Directory people — for adding an installer rate in Project Settings.
+export function listProjectPeople({ projectId }) {
+  return callAction('list_project_people', { project_id: projectId });
+}
+
 export function listBudgetCodes({ projectId }) {
   return callAction('list_budget_codes', { project_id: projectId });
 }

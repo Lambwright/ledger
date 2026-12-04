@@ -205,6 +205,17 @@ lists every Procore Timesheets entry across all projects in the date range.
 - Pages of 100 work. A month is about 1,000 entries; Sep 1 – Oct 27 2026 was 2,134.
 - Fields used: `id, date, hours, project_id, deleted_at, approval_status` (pending / reviewed / completed / approved), `timecard_time_type`, `party`, `cost_code`, `billable`.
 - The project-scoped `/projects/{id}/timecard_entries` and `/timecard_entries?project_id=` returned 0 on KPS. v1.1 404s.
+- **Sub job (verified 2026-12-04 on 562949955456785):** each entry has `sub_job {id, code, name}`
+  (or null) and `sub_job_id`, plus `cost_code {id, full_code, …}`, `line_item_type_id` and `wbs_code`.
+  On a sub job project, `cost_code.id` is that sub job's own copy of the code.
+  LEDGER keeps entries that have a sub job in `timecard_sub_job_entries` (worker/src/subjob_alerts.js).
+
+## Project Directory people = T&M ticket workers (verified 2026-12-04)
+
+**`GET /rest/v1.0/projects/{project_id}/people?page=&per_page=300`** lists the project Directory's people.
+- Fields used: `id, name, first_name, last_name, is_employee` (also `user_id`, `work_classification_id`).
+- **A T&M ticket timecard's `party.id` is the same id as the Directory person.** On 562949955500463, all 5 ticket workers matched.
+- LEDGER's installer rates (`installer_rates`, Project Settings) are keyed on that id.
 - LEDGER sums hours per project and month (worker/src/hours.js, table project_hours_monthly), counting every non-deleted entry whatever its approval status.
 
 ## T&M ticket materials, and the project's budgeted codes (2026-10-23)
