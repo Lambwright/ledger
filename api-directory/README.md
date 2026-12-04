@@ -235,6 +235,20 @@ don't exist (404): `time_and_material_materials`, `time_and_material_material_lo
   `line_item_type.id`. Verified: 56.MH ↔ cost code 562950485783504 + type
   562949953995145.
 
+**Adding a $0 budget line on a sub job project (verified live 2026-12-04, project 562949955456785):**
+- With sub jobs on, **cost codes are per sub job**. Each sub job has its own copy of every
+  cost code, each with its own id. `GET /rest/v1.0/cost_codes?project_id=&sub_job_id=X`
+  lists them. A wbs code's cost_code segment item also carries `sub_job_id`.
+- `POST /rest/v1.0/budget_line_items?project_id=` with `{project_id, budget_line_item:
+  {cost_code_id: <that sub job's own cost code id>, line_item_type_id, original_budget_amount: "0"}}`
+  returns 201 and creates the `SJ.cost-code.TYPE` wbs code along with it. You don't need
+  `sub_job_id` or `wbs_code_id`.
+- A cost code id that belongs to another sub job gets
+  `400 {"errors":{"wbs_code_id":["This Budget Code already exists"]}}`, because it resolves to that sub job's existing line.
+- Renaming a sub job (Admin → WBS) renames it everywhere the code shows, including the budget
+  and Prime Contract SOV. Ben judged it could reach the ERP too, so leave the names alone.
+- Budget codes used on an invoice can't be deactivated or deleted.
+
 ## Estimating: the public API works for LEDGER's app (2026-10-21)
 
 Procore replied to Ben on 2026-10-07 (forwarded to HANDOFF) with a beta for estimate
