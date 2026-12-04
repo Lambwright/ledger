@@ -11,6 +11,7 @@
 // time to HOURS_FROM, then keeps those months as they are.
 import { dbQuery } from './db.js';
 import { procoreRequest } from './procore.js';
+import { saveSubJobEntries } from './subjob_alerts.js';
 
 export const HOURS_FROM = '2024-01-01';
 const RECENT_DAYS = 40;
@@ -96,6 +97,8 @@ async function fetchTimecardEntries(env, start, end) {
 // Re-reads whole months [fromMonth .. through end] and replaces their rows.
 async function syncMonths(env, tenantId, fromMonth, end) {
   const entries = await fetchTimecardEntries(env, fromMonth, end);
+  // Wrong-sub-job alerts (subjob_alerts.js) reuse this read, recent window only.
+  if (end === iso(new Date())) await saveSubJobEntries(env, tenantId, entries, fromMonth, end);
   const byKey = new Map();
   for (const e of entries) {
     if (e.deleted_at || !e.project_id || !e.date) continue;

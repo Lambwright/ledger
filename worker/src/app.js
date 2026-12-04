@@ -556,15 +556,19 @@ export async function revertCommitment(env, { tenantId, projectId, commitmentId,
 }
 
 // region -> time_type -> bill_rate, project override taking precedence over
-// the tenant-wide default (project_id is null).
+// the tenant-wide default (project_id is null). Installer rates (below) ride
+// along under `party:<id>|<time_type>` keys; read rates through rateFor.
 async function getRateLookup(env, tenantId, projectId) {
-  const rows = await dbQuery(
-    env,
-    `select region, time_type, bill_rate, project_id from labour_rates
-     where tenant_id = $1 and (project_id = $2 or project_id is null)
-     order by project_id nulls last`,
-    [tenantId, projectId]
-  );
+  const [rows, installers] = await Promise.all([
+    dbQuery(
+      env,
+      `select region, time_type, bill_rate, project_id from labour_rates
+       where tenant_id = $1 and (project_id = $2 or project_id is null)
+       order by project_id nulls last`,
+      [tenantId, projectId]
+    ),
+    getInstallerRateRows(env, tenantId, projectId)
+  ]);
   const lookup = {};
   for (const row of rows) {
     const key = `${row.region}|${row.time_type}`;
@@ -572,7 +576,53 @@ async function getRateLookup(env, tenantId, projectId) {
     // "order by project_id nulls last" puts the override (non-null) FIRST.
     if (!(key in lookup)) lookup[key] = Number(row.bill_rate);
   }
+  for (const r of installers) lookup[`party:${r.party_id}|${r.time_type}`] = Number(r.bill_rate);
   return lookup;
+}
+
+// Installer-specific rates (Ben, 2026-12-04): one person's own regular /
+// overtime / double time rate on one project. A T&M timecard's party.id is the
+// same id as the person in the project Directory (checked live on
+// 562949955500463: all 5 ticket workers matched). Order: the installer's own
+// rate, then a one-off Configure rate, then the project rate, then the company
+// rate — a one-off rate only lands in the `Default|` keys, so it never beats an
+// installer's own. Per diem stays project-level.
+const INSTALLER_TIME_TYPES = ['regular', 'overtime', 'double_time'];
+let installerSchemaReady = false;
+async function ensureInstallerRates(env) {
+  if (installerSchemaReady) return;
+  await dbQuery(env, `create table if not exists installer_rates (
+    tenant_id text not null, project_id text not null, party_id text not null, party_name text,
+    time_type text not null, bill_rate numeric not null, set_by_user_id text, updated_at timestamptz not null default now(),
+    primary key (tenant_id, project_id, party_id, time_type)
+  )`, []);
+  installerSchemaReady = true;
+}
+async function getInstallerRateRows(env, tenantId, projectId) {
+  await ensureInstallerRates(env);
+  return dbQuery(env, `select party_id, party_name, time_type, bill_rate from installer_rates
+    where tenant_id = $1 and project_id = $2`, [tenantId, String(projectId)]);
+}
+function rateFor(rates, timeType, partyId) {
+  const own = partyId != null ? rates[`party:${partyId}|${timeType}`] : undefined;
+  return own ?? rates[`${REGION_PLACEHOLDER}|${timeType}`];
+}
+const hasOwnRate = (rates, timeType, partyId) => partyId != null && rates[`party:${partyId}|${timeType}`] != null;
+
+// The project Directory's people, for the "add an installer" search. One
+// Procore read, only when the PM asks for it.
+export async function listProjectPeople(env, { projectId }) {
+  const people = [];
+  for (let page = 1; page <= 5; page++) {
+    const r = await requestWithRetry(env, 'GET', `/rest/v1.0/projects/${projectId}/people?page=${page}&per_page=300`, null);
+    if (r.status !== 200 || !Array.isArray(r.data)) throw new Error(`Couldn't read the project Directory: ${r.status} ${JSON.stringify(r.data)}`);
+    people.push(...r.data);
+    if (r.data.length < 300) break;
+  }
+  return people
+    .filter(p => p.id != null && (p.name || p.first_name || p.last_name))
+    .map(p => ({ partyId: String(p.id), name: p.name || `${p.first_name || ''} ${p.last_name || ''}`.trim(), isEmployee: p.is_employee === true }))
+    .sort((a, b) => a.name.localeCompare(b.name));
 }
 
 // NOTE: region is hardcoded to 'Default' for now — LEDGER has no resolved way
@@ -704,7 +754,7 @@ const CM_GROUP_BY_VALUES = ['per_commitment', 'per_line_item', 'total'];
 const RATE_TIME_TYPES = ['regular', 'overtime', 'double_time', 'per_diem'];
 
 export async function getProjectSettings(env, { tenantId, projectId }) {
-  const [rows, rateRows, billing] = await Promise.all([
+  const [rows, rateRows, billing, installerRows] = await Promise.all([
     dbQuery(env, `select * from project_settings where tenant_id = $1 and project_id = $2`, [tenantId, projectId]),
     dbQuery(
       env,
@@ -712,8 +762,15 @@ export async function getProjectSettings(env, { tenantId, projectId }) {
        where tenant_id = $1 and region = $3 and (project_id = $2 or project_id is null)`,
       [tenantId, projectId, REGION_PLACEHOLDER]
     ),
-    resolveBillingMode(env, { tenantId, projectId })
+    resolveBillingMode(env, { tenantId, projectId }),
+    getInstallerRateRows(env, tenantId, projectId)
   ]);
+  const installers = new Map();
+  for (const r of installerRows) {
+    const p = installers.get(r.party_id) || { partyId: r.party_id, name: r.party_name || '', regular: null, overtime: null, double_time: null };
+    p[r.time_type] = Number(r.bill_rate);
+    installers.set(r.party_id, p);
+  }
   const row = rows[0] || {};
   const num = (v) => (v == null ? null : Number(v));
   const rates = {};
@@ -728,6 +785,7 @@ export async function getProjectSettings(env, { tenantId, projectId }) {
     billingModeOverride: row.billing_mode || null,
     projectTypeName: billing.projectTypeName,
     rates,
+    installerRates: [...installers.values()].sort((a, b) => a.name.localeCompare(b.name)),
     dcMarkupPercent: num(row.dc_markup_percent),
     cmMarkupPercent: num(row.cm_markup_percent),
     tmGroupBy: row.tm_group_by || null,
@@ -791,7 +849,42 @@ export async function saveProjectSettings(env, { tenantId, projectId, userId, se
     [tenantId, projectId, ...values, actor]
   );
 
+  // Installer rates: the form sends the whole list; a missing list (an older
+  // sidebar) leaves them as they are.
+  let installerRows = null;
+  if (Array.isArray(settings.installerRates)) {
+    installerRows = [];
+    for (const p of settings.installerRates) {
+      const partyId = String(p?.partyId ?? '');
+      if (!/^\d+$/.test(partyId)) throw new Error(`Invalid installer: ${p?.name || partyId}`);
+      for (const tt of INSTALLER_TIME_TYPES) {
+        const v = p[tt];
+        if (blank(v)) continue;
+        const n = Number(v);
+        if (!Number.isFinite(n) || n < 0) throw new Error(`Invalid ${tt.replace('_', ' ')} rate for ${p.name || partyId}: ${v}`);
+        installerRows.push([partyId, String(p.name || '').slice(0, 200), tt, n]);
+      }
+    }
+    // The same person listed twice: the later entry wins.
+    installerRows = [...new Map(installerRows.map(r => [`${r[0]}|${r[2]}`, r])).values()];
+  }
+
   await writeRateOverrides(env, tenantId, projectId, rates, actor);
+  if (installerRows) {
+    await ensureInstallerRates(env);
+    await dbQuery(env, `delete from installer_rates where tenant_id = $1 and project_id = $2`, [tenantId, String(projectId)]);
+    for (let i = 0; i < installerRows.length; i += 100) {
+      const chunk = installerRows.slice(i, i + 100);
+      const params = [tenantId, String(projectId), actor];
+      const values = chunk.map((r, j) => {
+        params.push(...r);
+        const b = 4 + j * 4;
+        return `($1, $2, $${b}, $${b + 1}, $${b + 2}, $${b + 3}, $3, now())`;
+      });
+      await dbQuery(env, `insert into installer_rates (tenant_id, project_id, party_id, party_name, time_type, bill_rate, set_by_user_id, updated_at)
+        values ${values.join(', ')}`, params);
+    }
+  }
   return getProjectSettings(env, { tenantId, projectId });
 }
 
@@ -944,7 +1037,8 @@ export async function listPendingTickets(env, { tenantId, projectId, selfHeal = 
     for (const tc of allTimecards) {
       const key = reconciliationKey(tc);
       const timeType = TIME_TYPE_MAP[tc.timecard_time_type?.time_type] || 'regular';
-      const rate = rates[`${REGION_PLACEHOLDER}|${timeType}`] ?? null;
+      const partyId = tc.party?.id != null ? String(tc.party.id) : null;
+      const rate = rateFor(rates, timeType, partyId) ?? null;
       const hours = Number(tc.hours_worked);
       const billed = billedMap.get(key);
       // Billed lines use the REAL amount_billed from billing_records, not a
@@ -957,6 +1051,8 @@ export async function listPendingTickets(env, { tenantId, projectId, selfHeal = 
       const line = {
         timecardEntryId: key,
         workerName: tc.party?.name || 'Unknown',
+        partyId,
+        ownRate: hasOwnRate(rates, timeType, partyId),
         timeType,
         hours,
         rate: billed && billed.amount != null && hours > 0 ? round2(billed.amount / hours) : rate,
@@ -1064,7 +1160,7 @@ export async function ticketDetail(env, { tenantId, projectId, entryId }) {
   const lines = timecards.map(tc => {
     const key = reconciliationKey(tc);
     const timeType = TIME_TYPE_MAP[tc.timecard_time_type?.time_type] || 'regular';
-    const rate = rates[`${REGION_PLACEHOLDER}|${timeType}`] ?? null;
+    const rate = rateFor(rates, timeType, tc.party?.id != null ? String(tc.party.id) : null) ?? null;
     const hours = Number(tc.hours_worked);
     const billed = billedMap.get(key) || null;
     // Same fix as listPendingTickets: a billed line's real amount is
@@ -1661,7 +1757,7 @@ async function fetchUnbilledTmLines(env, {
     seen.add(key);
 
     const timeType = TIME_TYPE_MAP[tc.timecard_time_type?.time_type] || 'regular';
-    const rate = rates[`${REGION_PLACEHOLDER}|${timeType}`];
+    const rate = rateFor(rates, timeType, tc.party?.id != null ? String(tc.party.id) : null);
     if (rate === undefined) throw new Error(`No rate configured for time type: ${timeType}`);
     const hours = Number(tc.hours_worked);
     const num = numberByEntryId.get(tc.time_and_material_entry?.id);
@@ -1686,6 +1782,7 @@ async function fetchUnbilledTmLines(env, {
         `${tc.party?.name || 'Unknown'}${ticketDescription ? ` - ${ticketDescription}` : ''}${ticketDate ? ` (${ticketDate})` : ''} - ` +
         `${tc.timecard_time_type?.time_type || timeType} - ${hours} hrs`,
       workerName: tc.party?.name || 'Unknown',
+      partyId: tc.party?.id != null ? String(tc.party.id) : null,
       timeType,
       hours,
       rate,
@@ -3244,14 +3341,14 @@ function commitmentsBase(env, projectId) {
 
 // The dashboard's estimated billing value (Ben, 2026-10-21): every T&M hour on
 // the project — billed, unbilled, written off or budgeted alike — at the
-// project's CURRENT rate for its time type (project override, else company
-// default). An estimate of value, not what was actually billed.
+// project's CURRENT rate for its time type (installer's own rate, else project
+// override, else company default). An estimate of value, not what was actually billed.
 export async function tmValueAtRates(env, tenantId, projectId, tickets) {
   const rates = await getRateLookup(env, tenantId, projectId);
   let total = 0;
   for (const t of tickets || []) {
     for (const l of [...(t.unbilledLines || []), ...(t.billedLines || []), ...(t.writtenOffLines || []), ...(t.budgetedLines || [])]) {
-      const rate = rates[`${REGION_PLACEHOLDER}|${l.timeType}`];
+      const rate = rateFor(rates, l.timeType, l.partyId);
       if (rate != null) total += rate * (Number(l.hours) || 0);
     }
   }
