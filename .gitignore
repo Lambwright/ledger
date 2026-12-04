@@ -11,3 +11,6 @@ dist/
 # Local Claude Code session state (the root launch.json is fine to share).
 **/.claude/*
 !/.claude/launch.json
+
+# One-off documents (backups, reviews, SOPs) — local only, never on GitHub (Ben, 2026-12-04).
+exports/

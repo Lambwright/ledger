@@ -10,6 +10,8 @@ const APP_LINKS = [
   { name: "HANDOFF", url: "https://lambwright.github.io/handoff/" },
   { name: "LEDGER", url: "https://lambwright.github.io/ledger/" },
   { name: "CRM", url: "https://lambwright.github.io/crm/" },
+  // KPS walk-in cooler/freezer site surveys (added 2026-12-04; shows once HELM grants SURVEY).
+  { name: "SURVEY", url: "https://lambwright.github.io/survey/" },
 ];
 // Its label comes from Einbau ID (user.helmName, 2026-10-27): "HELM" for admins
 // and anyone with a HELM tool permission, "Settings" for everyone else.
