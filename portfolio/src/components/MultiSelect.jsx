@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from "react";
 
 // Checkbox dropdown for filters where more than one value can apply (stages,
 // Ben's ask 2026-09-29). An empty selection means "all".
-export default function MultiSelect({ label, allLabel, options, selected, onChange }) {
+// formatSingle: how one picked value reads in the closed box (e.g. "Is Active: Yes").
+export default function MultiSelect({ label, allLabel, options, selected, onChange, formatSingle = (v) => v }) {
   const [open, setOpen] = useState(false);
   const ref = useRef(null);
 
@@ -28,8 +29,8 @@ export default function MultiSelect({ label, allLabel, options, selected, onChan
   }
 
   const summary =
-    selected.size === 0 ? allLabel
-      : selected.size === 1 ? [...selected][0]
+    selected.size === 0 || options.every((o) => selected.has(o)) ? allLabel
+      : selected.size === 1 ? formatSingle([...selected][0])
       : `${selected.size} ${label.toLowerCase()}s`;
 
   return (

@@ -23,7 +23,8 @@ async function call(action, payload = {}) {
 }
 
 export const api = {
-  list: () => call("list"),
+  // Inactive projects too — the page's "Is Active" filter picks (2026-12-10).
+  list: () => call("list", { include_inactive: true }),
   refreshProject: (projectId) => call("refresh_project", { project_id: projectId }),
   refreshCounts: (projectId) => call("refresh_counts", { project_id: projectId }),
   sourceRecords: (projectId) => call("source_records", { project_id: projectId }),
@@ -31,6 +32,10 @@ export const api = {
   bulkReconcile: ({ projectIds, disposition, notes, invoiceNumber }) =>
     call("bulk_reconcile", { project_ids: projectIds, disposition, notes, invoice_number: invoiceNumber }),
   reopenProject: (projectId) => call("reopen_project", { project_id: projectId }),
+  // Is Active in Procore — LEDGER admins only (checked by the worker).
+  setInactive: (projectIds) => call("set_inactive", { project_ids: projectIds }),
+  cancelSetInactive: (projectId) => call("cancel_set_inactive", { project_id: projectId }),
+  setActive: (projectId) => call("set_active", { project_id: projectId }),
   // This person's own dashboard preferences (e.g. column setup), any level.
   savePrefs: (key, value) => call("save_prefs", { key, value }),
   // Shared (standard) dashboard views — LEDGER admins only (checked by the worker).

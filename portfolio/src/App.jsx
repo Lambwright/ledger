@@ -9,8 +9,9 @@ import SourceRecords from "./components/SourceRecords.jsx";
 import MultiSelect from "./components/MultiSelect.jsx";
 import ColumnPicker from "./components/ColumnPicker.jsx";
 import ViewBar from "./components/ViewBar.jsx";
-import { BulkBadge, BulkDetail, BulkDialog, hasActiveBatch, reopenMessage } from "./components/BulkReconcile.jsx";
+import { BulkBadge, BulkDetail, BulkDialog, reopenMessage } from "./components/BulkReconcile.jsx";
 import ReconcileDigest from "./components/ReconcileDigest.jsx";
+import { ActiveBadge, ActiveDetail, isActiveValue } from "./components/IsActive.jsx";
 import { downloadXlsx } from "./exportXlsx.js";
 
 const PROCORE_ORIGIN = "https://us02.procore.com";
@@ -146,6 +147,7 @@ const COLUMN_CATALOG = [
             </span>
           )}
           <BulkBadge project={p} isAdmin={isAdmin} />
+          <ActiveBadge project={p} isAdmin={isAdmin} />
         </div>
       </td>
     ),
@@ -338,6 +340,8 @@ function uniqueValues(projects, key) {
 }
 
 const DEFAULT_SORT = { key: "invoicing_remaining", dir: "desc" };
+const DEFAULT_ACTIVE = ["Yes"];
+const ACTIVE_OPTIONS = ["Yes", "No"];
 
 export default function App() {
   const [authState, setAuthState] = useState("checking"); // checking | out | noaccess | in
@@ -352,6 +356,8 @@ export default function App() {
   const [stageFilter, setStageFilter] = useState(() => new Set()); // empty = all stages
   const [fiscalFilter, setFiscalFilter] = useState(() => new Set()); // empty = all fiscal years
   const [typeFilter, setTypeFilter] = useState(() => new Set()); // empty = all project types
+  // Procore's "Is Active" (2026-12-10). Opens on Yes; empty = both.
+  const [activeFilter, setActiveFilter] = useState(() => new Set(DEFAULT_ACTIVE));
   const [fixedFilter, setFixedFilter] = useState(""); // "" | "yes" | "no"
   const [region, setRegion] = useState("");
   const [dept, setDept] = useState("");
@@ -410,6 +416,7 @@ export default function App() {
   const [bulkOpen, setBulkOpen] = useState(false);
   const [notice, setNotice] = useState(null);
   const [reopeningId, setReopeningId] = useState(null);
+  const [activeBusyId, setActiveBusyId] = useState(null); // Is Active cancel / set-active in progress
 
   function signIn(u) {
     setUser(u);
@@ -571,11 +578,12 @@ export default function App() {
       .filter((p) => stageFilter.size === 0 || stageFilter.has(p.stage))
       .filter((p) => fiscalFilter.size === 0 || fiscalFilter.has(p.fiscal_year || "(none)"))
       .filter((p) => typeFilter.size === 0 || typeFilter.has(p.project_type || "(none)"))
+      .filter((p) => activeFilter.size === 0 || activeFilter.has(isActiveValue(p)))
       .filter((p) => !fixedFilter || (fixedFilter === "yes") === !!p.fixed_cost)
       .filter((p) => !region || p.region === region)
       .filter((p) => !dept || String(p.departments || "").split(", ").includes(dept))
       .filter((p) => !q || `${p.name} ${p.project_number || ""}`.toLowerCase().includes(q));
-  }, [projects, search, stageFilter, fiscalFilter, typeFilter, fixedFilter, region, dept, invoiceFilter, period, periodFigures]);
+  }, [projects, search, stageFilter, fiscalFilter, typeFilter, activeFilter, fixedFilter, region, dept, invoiceFilter, period, periodFigures]);
 
   const visible = useMemo(() => {
     const col = CATALOG_BY_KEY.get(sort.key);
@@ -639,11 +647,16 @@ export default function App() {
       return;
     }
     setOpenId(p.project_id);
+    if (p.active === false) return; // an inactive project keeps its last snapshot
     const fresh = p.refreshed_at && p.counts_at && Date.now() - new Date(p.refreshed_at).getTime() < 2 * 60 * 1000;
     if (!fresh && refreshingId !== p.project_id && !countingIds.has(p.project_id)) refreshProject(p.project_id);
   }
 
-  const selectable = visible.filter((p) => !hasActiveBatch(p));
+  // Inactive projects can't be reconciled or queued — set them active first.
+  // An already-reconciled project can be picked (to set it inactive); a
+  // second reconciliation of it is skipped by the worker and reported.
+  const canSelect = (p) => p.active !== false && !["queued", "running"].includes(p.bulk_status);
+  const selectable = visible.filter(canSelect);
   const selectedProjects = projects.filter((p) => selected.has(p.project_id));
   const allSelected = selectable.length > 0 && selectable.every((p) => selected.has(p.project_id));
   const visibleColumns = resolveColumns(columnSetup);
@@ -664,6 +677,7 @@ export default function App() {
     columns: columnSetup || defaultColumnSetup(),
     filters: {
       stages: [...stageFilter].sort(), fiscal: [...fiscalFilter].sort(), types: [...typeFilter].sort(),
+      active: [...activeFilter].sort(),
       fixed: fixedFilter, region, dept, invoice: invoiceFilter, showAll,
     },
     sort,
@@ -674,6 +688,8 @@ export default function App() {
       columns: cfg?.columns || defaultColumnSetup(),
       filters: {
         stages: [...(f.stages || [])].sort(), fiscal: [...(f.fiscal || [])].sort(), types: [...(f.types || [])].sort(),
+        // Views saved before Is Active existed open on Yes, as before.
+        active: [...(f.active || DEFAULT_ACTIVE)].sort(),
         fixed: f.fixed || "", region: f.region || "", dept: f.dept || "", invoice: f.invoice || "", showAll: !!f.showAll,
       },
       sort: cfg?.sort || DEFAULT_SORT,
@@ -685,6 +701,7 @@ export default function App() {
     setStageFilter(new Set(f.stages || []));
     setFiscalFilter(new Set(f.fiscal || []));
     setTypeFilter(new Set(f.types || []));
+    setActiveFilter(new Set(f.active || DEFAULT_ACTIVE));
     setFixedFilter(f.fixed || "");
     setRegion(f.region || "");
     setDept(f.dept || "");
@@ -716,6 +733,7 @@ export default function App() {
       ["Stage", list(stageFilter)],
       ["Fiscal year", list(fiscalFilter)],
       ["Project type", list(typeFilter)],
+      ["Is Active", activeFilter.size === 1 ? [...activeFilter][0] : "All"],
       ["Fixed cost", fixedFilter === "yes" ? "Fixed cost only" : fixedFilter === "no" ? "Not fixed cost" : "All"],
       ["Region", region || "All"],
       ["Department", dept || "All"],
@@ -826,17 +844,66 @@ export default function App() {
     setSelected(allSelected ? new Set() : new Set(selectable.map((p) => p.project_id)));
   }
 
-  async function queueBulk({ disposition, notes, invoiceNumber }) {
-    const res = await api.bulkReconcile({ projectIds: selectedProjects.map((p) => p.project_id), disposition, notes, invoiceNumber });
+  async function queueBulk({ disposition, notes, invoiceNumber, setInactive }) {
+    const ids = selectedProjects.map((p) => p.project_id);
+    const res = await api.bulkReconcile({ projectIds: ids, disposition, notes, invoiceNumber });
+    const off = setInactive ? await api.setInactive(ids) : null;
     setBulkOpen(false);
     setSelected(new Set());
     setNotice(
-      `Queued ${res.queued} project${res.queued === 1 ? "" : "s"}` +
+      `Queued ${res.queued} project${res.queued === 1 ? "" : "s"} to reconcile` +
       (res.skipped ? ` (${res.skipped} skipped — already reconciled or queued)` : "") +
-      ". They're worked through in the background, one at a time, pausing whenever someone is using LEDGER."
+      (off ? `, and ${off.queued} to set inactive afterwards` : "") +
+      ". They're worked through overnight, one at a time."
     );
     load();
   }
+
+  async function queueInactive() {
+    const ids = selectedProjects.map((p) => p.project_id);
+    const unbilled = selectedProjects.reduce((s, p) => s + (n(p.unbilled_count) || 0), 0);
+    const ok = window.confirm(
+      `Set Is Active to No in Procore for ${ids.length} project${ids.length === 1 ? "" : "s"}?\n\n` +
+      `This runs overnight. LEDGER takes a last snapshot of each project first and keeps it; ` +
+      `the project then only shows with Is Active: No.` +
+      (unbilled ? `\n\n${unbilled.toLocaleString()} record(s) on them are still Unbilled. To settle those first, use Mark reconciled… instead and tick "Then set Is Active to No".` : "")
+    );
+    if (!ok) return;
+    setError(null);
+    try {
+      const res = await api.setInactive(ids);
+      setSelected(new Set());
+      setNotice(`Queued ${res.queued} project${res.queued === 1 ? "" : "s"} to set inactive overnight` + (res.skipped ? ` (${res.skipped} skipped — already inactive or queued)` : "") + ".");
+      load();
+    } catch (e) {
+      if (e.unauthorized) handleLogout();
+      else setError(e.message);
+    }
+  }
+
+  async function changeActive(p, fn, confirmText, done) {
+    if (confirmText && !window.confirm(confirmText)) return;
+    setActiveBusyId(p.project_id);
+    setError(null);
+    try {
+      await fn(p.project_id);
+      setNotice(done);
+      load();
+    } catch (e) {
+      if (e.unauthorized) handleLogout();
+      else setError(e.message);
+    } finally {
+      setActiveBusyId(null);
+    }
+  }
+  const cancelInactive = (p) =>
+    changeActive(p, api.cancelSetInactive, null, `${p.name} won't be set inactive.`);
+  const reactivate = (p) =>
+    changeActive(
+      p, api.setActive,
+      `Set Is Active to Yes for ${p.name}?\n\nProcore lists it as active again straight away, and LEDGER refreshes it overnight.`,
+      `${p.name} is active again in Procore.`
+    );
 
   async function reopen(p) {
     if (!window.confirm(reopenMessage(p))) return;
@@ -942,6 +1009,14 @@ export default function App() {
           <MultiSelect label="Stage" allLabel="All stages" options={stages} selected={stageFilter} onChange={setStageFilter} />
           <MultiSelect label="Fiscal year" allLabel="All fiscal years" options={fiscalYears} selected={fiscalFilter} onChange={setFiscalFilter} />
           <MultiSelect label="Project type" allLabel="All project types" options={projectTypes} selected={typeFilter} onChange={setTypeFilter} />
+          <MultiSelect
+            label="Is Active"
+            allLabel="Is Active: all"
+            options={ACTIVE_OPTIONS}
+            selected={activeFilter}
+            onChange={setActiveFilter}
+            formatSingle={(v) => `Is Active: ${v}`}
+          />
           <select value={fixedFilter} onChange={(e) => setFixedFilter(e.target.value)} aria-label="Fixed cost">
             <option value="">Fixed cost: all</option>
             <option value="yes">Fixed cost only</option>
@@ -1002,6 +1077,7 @@ export default function App() {
               {selectedProjects.reduce((s, p) => s + (n(p.unbilled_count) || 0), 0).toLocaleString()} unbilled records
             </span>
             <button className="btn btn-accent btn-sm" onClick={() => setBulkOpen(true)}>Mark reconciled…</button>
+            <button className="btn btn-ghost btn-sm" onClick={queueInactive}>Set Is Active to No…</button>
             <button className="btn btn-ghost btn-sm" onClick={() => setSelected(new Set())}>Clear</button>
           </div>
         )}
@@ -1038,8 +1114,11 @@ export default function App() {
                         <input
                           type="checkbox"
                           aria-label={`Select ${p.name}`}
-                          disabled={hasActiveBatch(p)}
-                          title={hasActiveBatch(p) ? "Already reconciled or queued — reopen it first" : undefined}
+                          disabled={!canSelect(p)}
+                          title={
+                            p.active === false ? "Inactive — set Is Active to Yes first"
+                              : !canSelect(p) ? "Reconciliation queued — wait for it, or cancel it first" : undefined
+                          }
                           checked={selected.has(p.project_id)}
                           onChange={() => toggleSelected(p.project_id)}
                         />
@@ -1052,6 +1131,7 @@ export default function App() {
                       <td colSpan={colCount}>
                         <div className="detail">
                           <BulkDetail project={p} isAdmin={isAdmin} onReopen={reopen} busy={reopeningId === p.project_id} />
+                          <ActiveDetail project={p} isAdmin={isAdmin} busy={activeBusyId === p.project_id} onCancel={cancelInactive} onReactivate={reactivate} />
                           <dl className="detail-grid">
                             <dt>Direct costs</dt><dd>{money(p.direct_costs)}</dd>
                             <dt>+ Subcontractor invoices</dt><dd>{money(p.sub_invoices)}</dd>
