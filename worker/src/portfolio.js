@@ -17,6 +17,7 @@ import { saveInvoicedByMonth, runHoursSync } from './hours.js';
 import { ensureBulkSchema, ensurePortfolioActualsColumns } from './schema.js';
 import { hasQueuedBulkReconciliation, processNextBulkReconciliation } from './bulk.js';
 import { hasQueuedReconciles, processNextQueuedReconcile } from './queue.js';
+import { ensureDeactivationSchema, hasQueuedDeactivation, processNextDeactivation } from './deactivate.js';
 import { listPendingTickets, listPendingDirectCosts, listCommitments, tmValueAtRates, commitmentCostTypes } from './app.js';
 
 // Company-level budget view; resolved by name if a project doesn't have it.
@@ -851,6 +852,26 @@ async function runScheduledPass(env, tenantId) {
       }
     }
 
+    // 3. Projects an admin queued to set inactive (deactivate.js) — a last
+    //    snapshot, then Is Active: No in Procore. One per run, after any bulk
+    //    reconciliation of the same project.
+    if (await hasQueuedDeactivation(env, tenantId)) {
+      if (lastRemaining == null) {
+        lastRemaining = (await procoreGet(env, `/rest/v1.0/companies/${env.PROCORE_COMPANY_ID}/project_regions`)).remaining;
+      }
+      if (lastRemaining == null || lastRemaining < COUNT_SWEEP_MIN_REMAINING) throw new RateBudgetExhausted();
+      const result = await processNextDeactivation(env, tenantId, async (projectId) => {
+        await refreshProjectSnapshot(env, tenantId, projectId);
+        const row = await dbQuery(env, `select refresh_error from portfolio_projects where tenant_id = $1 and project_id = $2`, [tenantId, String(projectId)]);
+        if (/^Project fetch failed/.test(row[0]?.refresh_error || '')) throw new Error(`Last snapshot failed: ${row[0].refresh_error}`);
+        await refreshProjectCounts(env, tenantId, projectId);
+      });
+      if (result) {
+        log.push(result);
+        throw new RateBudgetExhausted(); // that used this run's requests
+      }
+    }
+
     const due = await dbQuery(
       env,
       `select project_id from portfolio_projects
@@ -981,14 +1002,19 @@ export async function searchProjects(env, tenantId, query) {
   );
 }
 
-export async function listPortfolio(env, tenantId) {
+// includeInactive: the dashboard's "Is Active" filter (2026-12-10) — inactive
+// projects keep their last snapshot. Older pages don't ask, and get active only.
+export async function listPortfolio(env, tenantId, { includeInactive = false } = {}) {
   await ensureBulkSchema(env);
+  await ensureDeactivationSchema(env);
   return dbQuery(
     env,
     `select p.*, b.status as bulk_status, b.disposition as bulk_disposition, b.requested_by_name as bulk_by,
             coalesce(b.completed_at, b.requested_at) as bulk_at, b.record_count as bulk_record_count,
             b.amount as bulk_amount, b.error as bulk_error, b.notes as bulk_notes,
-            s.billing_mode as billing_mode_override
+            s.billing_mode as billing_mode_override,
+            d.status as deactivation_status, d.requested_by_name as deactivation_by,
+            coalesce(d.completed_at, d.requested_at) as deactivation_at, d.error as deactivation_error
      from portfolio_projects p
      left join project_settings s on s.tenant_id::text = p.tenant_id::text and s.project_id::text = p.project_id::text
      left join lateral (
@@ -998,12 +1024,19 @@ export async function listPortfolio(env, tenantId) {
        order by r.requested_at desc
        limit 1
      ) b on true
-     where p.tenant_id = $1 and p.name is not null and p.active is not false
+     left join lateral (
+       select * from project_deactivations x
+       where x.tenant_id = p.tenant_id and x.project_id = p.project_id
+         and x.status in ('queued', 'running', 'done', 'failed')
+       order by x.requested_at desc
+       limit 1
+     ) d on true
+     where p.tenant_id = $1 and p.name is not null and ($3 or p.active is not false)
        and coalesce(p.stage, 'None') <> all($2::text[])
        -- Einbau's Procore project templates aren't jobs (until 2026-10-29
        -- their empty budgets happened to hide them as 'no_view').
        and p.name not ilike 'Standard Project Template%'
      order by p.name`,
-    [tenantId, HIDDEN_STAGES]
+    [tenantId, HIDDEN_STAGES, includeInactive === true]
   );
 }

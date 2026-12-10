@@ -323,6 +323,29 @@ one paged call reads a field across every project. Einbau's fields:
   paid.
 - **`?filters[direct_cost_type]=payroll` is IGNORED** (it returns every DC), so test the
   field yourself. Cost codes don't separate payroll from other DCs.
+- **Three generations of payroll DC lines** (verified 2026-12-10 on the 11 Rabie Cottage projects,
+  1312 Innisfree Road, against every timesheet entry there):
+  - **Older, Oct 2025 – Mar 2026:** blank header description. `direct_cost_date` is the
+    **Monday the week starts**, and the DC covers that week: 80 of 91 match timesheets to the
+    hour on [date, date+6]. Lines read `Name ($rate/hr)` with `quantity` = hours. There's no
+    timesheet link, so match by person + project + week.
+  - **Newer (TALLY):** description `Payroll PE <date> - <name>`, covering a two-week period ending
+    on the PE date. Each line reads `Regular Time - 8hrs - Mon Sep 21 [TC:<timecard_entry id>]`,
+    so it can be matched to its timesheet entry exactly.
+  - **Mixed, created Apr 2026:** one DC holds both kinds of line. Check the tagged lines by TC id
+    and the untagged ones by week, without counting the tagged hours in the week total.
+  - A TC-tagged line can sit on another employee's DC (6 seen, under Virginio Correia). The
+    amount was at the timesheet owner's rate, so only the label was wrong.
+- DC lines list (`/projects/{pid}/direct_costs/line_items`): `holder.id` is the DC id. Lines
+  have `quantity`, `unit_cost`, `amount`, `line_item_type.code` (L for labour) and `sub_job_id`.
+- **Timesheet entry `party`:** `{id, name, employee_id, is_employee, user_id, work_classification}`.
+  Sub installers (Harry Baerenfaenger, Niklas Hesse) log timesheets as `is_employee: true` too.
+  Match payroll to timesheets by name: the DC header's `employee.id` is a user id.
+- **Sub invoices from QuoteToMe:** `requisitions?project_id=` items carry `vendor_name` and
+  `created_by.company_name` ("QuoteToMe"). The installers bill one commitment per invoice:
+  Work Order Contracts since Mar 2026 (`L.<project>.<n>`), Purchase Order Contracts before
+  that (`Q.<project>.<n>`). Both are labour, at a flat hourly rate.
+- **The v2.0 commitment_contracts list is wrapped** (`{data: [...]}`), not a bare array.
 
 **Sub-invoice (Requisition) lines:**
 - `GET /rest/v1.0/requisitions/{id}/detail?project_id=` returns the SOV lines:
@@ -521,6 +544,13 @@ The company projects list **`GET /rest/v1.0/companies/{cid}/projects`** carries 
 **`GET /rest/v1.0/companies/{cid}/project_types`** → Einbau's configured types: `Contract`, `Overhead`, `Service Call`, `Time & Material`, `Warranty`.
 
 Real distribution across 567 Einbau projects: Contract 297, Time & Material 131, Service Call 92, Overhead 19, Warranty 1, unset 27. LEDGER billing-mode mapping lives in the `project-billing-mode` memory: Time & Material + Service Call → T&M mode; Contract → Fixed-Price mode; Overhead + Warranty → not client-billable. Demo project "AB - KPS - Costco #1790 Lloydminster" (562949955397029) is type **Contract** — a quoted job carrying ~18 T&M change tickets.
+
+## Setting a project inactive (Is Active) (2026-12-10)
+
+- **Call:** `PATCH /rest/v1.0/projects/{id}?company_id={cid}` with body `{company_id: <cid as number>, project: {active: false}}` returns 200 and the project, now with `active: false`. Send `active: true` to make it active again.
+- **Tested live** on Test Project 1 (562949954996998) through LEDGER's own Procore account, both directions; the project was left **active**. Code: `setProcoreProjectActive` in `worker/src/deactivate.js`.
+- **Inactive projects can still be read:** `GET /rest/v1.0/projects/{id}?company_id=` on the inactive project returned 200 with `active: false`. Procore's company project list doesn't return them, which is why LEDGER's `syncProjectList` marks them inactive.
+- **Not checked on an inactive project:** whether the per-project tool endpoints (budget view, direct costs, T&M, commitments) still answer. LEDGER takes its last snapshot *before* it sets a project inactive, so it doesn't depend on them.
 
 ## Owner (prime contract) payments (2026-10-29)
 

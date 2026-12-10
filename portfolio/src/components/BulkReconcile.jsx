@@ -73,6 +73,7 @@ export function BulkDialog({ projects, onCancel, onConfirm }) {
   const [disposition, setDisposition] = useState("billed");
   const [notes, setNotes] = useState("");
   const [invoiceNumber, setInvoiceNumber] = useState("");
+  const [setInactive, setSetInactive] = useState(false); // then Is Active: No (IsActive.jsx)
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
   const unbilled = projects.reduce((s, p) => s + (Number(p.unbilled_count) || 0), 0);
@@ -82,7 +83,7 @@ export function BulkDialog({ projects, onCancel, onConfirm }) {
     setBusy(true);
     setError(null);
     try {
-      await onConfirm({ disposition, notes, invoiceNumber: disposition === "billed" ? invoiceNumber : "" });
+      await onConfirm({ disposition, notes, invoiceNumber: disposition === "billed" ? invoiceNumber : "", setInactive });
     } catch (e) {
       setError(e.message);
       setBusy(false);
@@ -124,6 +125,13 @@ export function BulkDialog({ projects, onCancel, onConfirm }) {
         <label className="field">
           <span>Note (optional)</span>
           <input value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="e.g. Historical project, closed out before LEDGER" />
+        </label>
+        <label className="filter-toggle">
+          <input type="checkbox" checked={setInactive} onChange={(e) => setSetInactive(e.target.checked)} />
+          <span>
+            Then set <strong>Is Active</strong> to <strong>No</strong> in Procore
+            <span className="cell-sub"> — after reconciling, LEDGER takes a last snapshot and keeps it</span>
+          </span>
         </label>
         <p className="modal-text cell-sub">
           Records that come in later still show as Unbilled. These records can't be changed one by one afterwards — only a

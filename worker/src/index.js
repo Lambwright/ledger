@@ -38,6 +38,7 @@ import {
   runScheduled, verifyEinbauUser, verifyEinbauSession, hasLedgerApp, listPortfolio, searchProjects, markUserActive, keepUserActive
 } from './portfolio.js';
 import { queueBulkReconciliation, reopenProject, projectReconciliation } from './bulk.js';
+import { queueDeactivation, cancelDeactivation, reactivateProject } from './deactivate.js';
 import { queueReconcile, queueState, cancelQueued, queuedConflicts, reconcileDigest, markDigestReviewed } from './queue.js';
 import { can, READ_ACTIONS, UNDO_ACTIONS, NO_ACCESS_MESSAGE } from './roles.js';
 import { getPrefs, savePref } from './prefs.js';
@@ -937,7 +938,7 @@ async function handlePortfolio(request, env) {
   const tenantId = String(env.PROCORE_COMPANY_ID);
   if (body.action === 'list') {
     return json({
-      projects: await listPortfolio(env, tenantId),
+      projects: await listPortfolio(env, tenantId, { includeInactive: body.include_inactive === true }),
       // This person's own view settings (column setup) — see prefs.js.
       prefs: await getPrefs(env, tenantId, user.username).catch(() => ({})),
       // Views LEDGER admins have published for everyone — see views.js.
@@ -971,6 +972,25 @@ async function handlePortfolio(request, env) {
     }
     if (!body.project_id) return json({ error: 'project_id is required' }, 400);
     return json(await reopenProject(env, tenantId, body.project_id, user), 200);
+  }
+  // Is Active in Procore (deactivate.js) — same permission as bulk reconcile.
+  // Setting inactive is queued for the overnight run; setting active again is
+  // one Procore request, straight away.
+  if (['set_inactive', 'cancel_set_inactive', 'set_active'].includes(body.action)) {
+    if (!can.bulkReconcile(level, user)) {
+      return json({ error: 'Only LEDGER admins can do this.' }, 403);
+    }
+    await markUserActive(env).catch(() => {});
+    try {
+      if (body.action === 'set_inactive') {
+        return json(await queueDeactivation(env, tenantId, { projectIds: body.project_ids, user }), 200);
+      }
+      if (!body.project_id) return json({ error: 'project_id is required' }, 400);
+      if (body.action === 'cancel_set_inactive') return json(await cancelDeactivation(env, tenantId, body.project_id), 200);
+      return json(await reactivateProject(env, tenantId, body.project_id, user), 200);
+    } catch (e) {
+      return json({ error: e.message }, e.status === 429 ? 429 : 400);
+    }
   }
   // Drill-ins call Procore live — background refreshing pauses for them too,
   // for as long as they run.
