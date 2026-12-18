@@ -14,3 +14,6 @@ dist/
 
 # One-off documents (backups, reviews, SOPs) — local only, never on GitHub (Ben, 2026-12-04).
 exports/
+
+# User guide: shows client names and figures, and this repo is public.
+docs/user-guide/
