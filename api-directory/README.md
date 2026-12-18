@@ -185,6 +185,15 @@ The same list has `status` and `work_performed_on_date` (`YYYY-MM-DD`). Status v
   - **Dead ends** (all 404): `/{id}/pdf`, `/{id}/export`, `/{id}/print`, v1.1 and v2.0 entry paths, and v2.0 `POST .../pdf` variants.
   - `?format=pdf` just returns JSON.
   - For comparison, v2.0 `POST .../prime_change_orders/{id}/pdf` and `.../prime_contracts/{id}/pdf` return 204 (export jobs).
+- **Owner invoice PDF: no API route found (2026-12-17, 7 draft invoices).**
+  - `GET /rest/v1.0/payment_applications/{id}.pdf?project_id=` returns 200 with the invoice **JSON**, not a PDF.
+  - `/rest/v1.0/projects/{pid}/payment_applications/{id}.pdf` and `/rest/v1.0/prime_contracts/{pc}/payment_applications/{id}.pdf` return 404.
+  - The invoice PDF has to come from Export in the Procore UI.
+  - The legacy view's Export → PDF is the web route `https://us02.procore.com/{pid}/project/prime_contracts/{pc}/payment_applications/{id}/pdf.pdf`. It needs a signed-in browser session; LEDGER's token doesn't work on it.
+  - It redirects to a signed S3 link (`procore-pdf-ca01…`) that expires after 60 seconds and downloads with no auth.
+  - On these projects the old `app.procore.com/{pid}/project/...` paths return 404; `us02.procore.com` works.
+- **Reading a prime contract (2026-12-17):** v2.0 `GET /rest/v2.0/companies/{cid}/projects/{pid}/prime_contracts/{id}` works. v1.0 `GET /rest/v1.0/prime_contracts/{id}?project_id=` returned 404 on the same contracts.
+- **Old-ERP projects (QuickBooks era, e.g. early 2025 jobs):** the sync made **one prime contract per invoice**, with `origin_data` = the old ERP's invoice id. A new standalone contract on such a project takes the next contract number.
 - **Prime Change Order attachments (verified live 2026-11-05 on the test project's draft CO 562949958554401):** this is NOT the invoice method. Use the two-step upload:
   1. `POST /rest/v1.1/projects/{pid}/uploads` with `{response_filename, response_content_type}` returns 201 with `{url, fields, uuid}`.
   2. POST the `fields` plus `file` as multipart to that `url`, with no Procore auth. It returns 204.

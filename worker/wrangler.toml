@@ -15,6 +15,12 @@ service = "auth"
 binding = "CRM_WORKER"
 service = "crm-worker"
 
+# NetSuite A/R balances, read-only: NETSUITE_SERVICE_KEY_LEDGER (same value on
+# both workers) can only run SuiteQL SELECTs there. Added 2026-12-18.
+[[services]]
+binding = "NETSUITE_WORKER"
+service = "netsuite"
+
 # Portfolio refresh (worker/src/portfolio.js runScheduled): every minute, up to
 # 4 projects, stopping early whenever Procore reports <12 requests left so the
 # sidebar always has headroom. Needs the paid Workers plan (cron slots).
