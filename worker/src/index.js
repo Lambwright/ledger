@@ -47,6 +47,7 @@ import { handleSubJobAlerts } from './subjob_alerts.js';
 import { listSharedViews, saveSharedView, deleteSharedView } from './views.js';
 import { watchRefusals, einbauAppHeader, clientHeaders } from './security.js';
 import { monthFigures } from './hours.js';
+import { portfolioHistory } from './history.js';
 import { invoicePanelDetail } from './invoicepanel.js';
 import { listBackupFiles } from './ticketbackup.js';
 import { listLedgerRuns, planRunDeletion, deleteRun } from './invoicedelete.js';
@@ -1026,6 +1027,11 @@ async function handlePortfolio(request, env) {
   // One month's crew hours and invoicing per project (hours.js) — every level.
   if (body.action === 'month_figures') {
     return json(await monthFigures(env, tenantId, body.month), 200);
+  }
+  // Hours, invoicing and cost per project per month, for the graphs
+  // (history.js) — every level, DB only.
+  if (body.action === 'history') {
+    return json(await portfolioHistory(env, tenantId), 200);
   }
   if (body.action === 'save_prefs') {
     return json(await savePref(env, tenantId, user.username, body.key, body.value), 200);

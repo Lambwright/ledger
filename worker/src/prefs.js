@@ -7,8 +7,10 @@ import { ensurePrefsSchema } from './schema.js';
 
 // Only these keys may be stored, each with a size cap.
 // portfolio_views: this person's saved dashboard views (up to ~20);
-// portfolio_active_view: which one they had open last ("p:<id>", "s:<id>" or "").
-const ALLOWED = { portfolio_columns: 4000, portfolio_views: 60000, portfolio_active_view: 200 };
+// portfolio_active_view: which one they had open last ("p:<id>", "s:<id>",
+// "b:<key>" for LEDGER's own views, or "");
+// portfolio_cards: their arrangement of the cards and graphs (2026-12-22).
+const ALLOWED = { portfolio_columns: 4000, portfolio_views: 60000, portfolio_active_view: 200, portfolio_cards: 8000 };
 
 export async function getPrefs(env, tenantId, username) {
   await ensurePrefsSchema(env);

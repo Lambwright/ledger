@@ -267,7 +267,24 @@ create table if not exists portfolio_projects (
   budgeted_count integer,
   written_off_count integer,
   counts_at timestamptz,
+  counts_by_type jsonb,               -- {tm|dc|cm: {unbilled, billed, budgeted, writtenOff}} from the overnight count (2026-12-22); {} = the count failed
+  client_id text,                     -- customer on the biggest approved prime contract (worker/src/history.js, 2026-12-22)
+  client_name text,
+  cost_months_at timestamptz,         -- when project_cost_monthly was last written; null = not yet, 1970 = couldn't be read
   primary key (tenant_id, project_id)
+);
+
+-- Cost per project per month, for the dashboard's graphs (2026-12-22,
+-- worker/src/history.js). Direct costs by their own date; sub invoices by
+-- billing date, for what each added. Created by the worker on first use.
+create table if not exists project_cost_monthly (
+  tenant_id text not null,
+  project_id text not null,
+  month date not null,
+  direct_costs numeric not null default 0,
+  sub_invoices numeric not null default 0,
+  updated_at timestamptz not null default now(),
+  primary key (tenant_id, project_id, month)
 );
 
 create table if not exists portfolio_sync_state (

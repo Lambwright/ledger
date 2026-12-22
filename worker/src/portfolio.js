@@ -14,6 +14,7 @@ import { dbQuery } from './db.js';
 import { ledgerLevel } from './roles.js';
 import { refusalUser, einbauAppHeader, clientHeaders } from './security.js';
 import { saveInvoicedByMonth, runHoursSync } from './hours.js';
+import { saveProjectHistory, ensureHistorySchema } from './history.js';
 import { ensureBulkSchema, ensurePortfolioActualsColumns } from './schema.js';
 import { hasQueuedBulkReconciliation, processNextBulkReconciliation } from './bulk.js';
 import { hasQueuedReconciles, processNextQueuedReconcile } from './queue.js';
@@ -242,6 +243,7 @@ async function fetchProjectActuals(env, projectId) {
     : null;
   return {
     contracts, contractValue, invoiced, directCosts, subInvoices, nonPayrollDirectCosts,
+    directCostList: dcs.ok ? dcs.items.filter(live) : null,
     requisitions: reqs.ok ? reqs.items.filter(live) : null,
     invoiceList: invoices.ok ? invoices.items : null,
     refused, remaining: remaining.length ? Math.min(...remaining) : null
@@ -422,6 +424,8 @@ export async function refreshProjectSnapshot(env, tenantId, projectId) {
   );
   // Invoicing by billing month, for the dashboard's month view (hours.js).
   await saveInvoicedByMonth(env, tenantId, projectId, actuals.invoiceList).catch(() => {});
+  // Cost by month and the client, for its graphs (history.js).
+  await saveProjectHistory(env, tenantId, projectId, actuals).catch((e) => console.log(`[history] ${projectId}: ${e.message}`));
   return Math.min(...[show.remaining, summary.remaining, actuals.remaining].filter(r => r != null), 999);
 }
 
@@ -433,24 +437,38 @@ function countRecords(tickets, directCosts, commitments) {
   const bucket = (data, countKey, full) =>
     (data?.[full] || []).length + (data?.unbilled || []).filter(x => x.partialBilled && x[countKey] > 0).length;
   const t = tickets || [];
-  return {
-    unbilled: t.filter(x => x.unbilledCount > 0 || x.unbilledMaterialCount > 0).length + (directCosts?.unbilled || []).length + (commitments?.unbilled || []).length,
-    billed: t.filter(x => x.billedCount > 0).length + bucket(directCosts, 'billedLineCount', 'billed') + bucket(commitments, 'billedLineCount', 'billed'),
-    budgeted: t.filter(x => x.budgetedCount > 0).length + bucket(directCosts, 'budgetedLineCount', 'budgeted') + bucket(commitments, 'budgetedLineCount', 'budgeted'),
-    writtenOff: t.filter(x => x.writtenOffCount > 0).length + bucket(directCosts, 'writtenOffLineCount', 'writtenOff') + bucket(commitments, 'writtenOffLineCount', 'writtenOff')
+  const lineKind = (data) => ({
+    unbilled: (data?.unbilled || []).length,
+    billed: bucket(data, 'billedLineCount', 'billed'),
+    budgeted: bucket(data, 'budgetedLineCount', 'budgeted'),
+    writtenOff: bucket(data, 'writtenOffLineCount', 'writtenOff')
+  });
+  const tm = {
+    unbilled: t.filter(x => x.unbilledCount > 0 || x.unbilledMaterialCount > 0).length,
+    billed: t.filter(x => x.billedCount > 0).length,
+    budgeted: t.filter(x => x.budgetedCount > 0).length,
+    writtenOff: t.filter(x => x.writtenOffCount > 0).length
   };
+  // By kind of record, for the LEDGER records card's breakdown (2026-12-22).
+  const byType = { tm, dc: lineKind(directCosts), cm: lineKind(commitments) };
+  const sum = (key) => byType.tm[key] + byType.dc[key] + byType.cm[key];
+  return { unbilled: sum('unbilled'), billed: sum('billed'), budgeted: sum('budgeted'), writtenOff: sum('writtenOff'), byType };
 }
 
 export async function saveProjectCounts(env, tenantId, projectId, counts) {
   const n = (v) => (Number.isInteger(v) && v >= 0 ? v : null);
+  await ensurePortfolioActualsColumns(env);
+  // The sidebar posts totals only: the split by type then stays as last counted.
+  const byType = counts.byType && typeof counts.byType === 'object' ? JSON.stringify(counts.byType) : null;
   await dbQuery(
     env,
-    `insert into portfolio_projects (tenant_id, project_id, unbilled_count, billed_count, budgeted_count, written_off_count, counts_at)
-     values ($1, $2, $3, $4, $5, $6, now())
+    `insert into portfolio_projects (tenant_id, project_id, unbilled_count, billed_count, budgeted_count, written_off_count, counts_by_type, counts_at)
+     values ($1, $2, $3, $4, $5, $6, $7::jsonb, now())
      on conflict (tenant_id, project_id) do update set
        unbilled_count = excluded.unbilled_count, billed_count = excluded.billed_count,
-       budgeted_count = excluded.budgeted_count, written_off_count = excluded.written_off_count, counts_at = now()`,
-    [tenantId, String(projectId), n(counts.unbilled), n(counts.billed), n(counts.budgeted), n(counts.writtenOff)]
+       budgeted_count = excluded.budgeted_count, written_off_count = excluded.written_off_count,
+       counts_by_type = coalesce(excluded.counts_by_type, portfolio_projects.counts_by_type), counts_at = now()`,
+    [tenantId, String(projectId), n(counts.unbilled), n(counts.billed), n(counts.budgeted), n(counts.writtenOff), byType]
   );
 }
 
@@ -896,7 +914,7 @@ async function runScheduledPass(env, tenantId) {
     }
 
     if (!night) return log; // record recounts are overnight work
-    const countDue = await dbQuery(
+    let countDue = await dbQuery(
       env,
       `select project_id from portfolio_projects
        where tenant_id = $1 and name is not null and active is not false
@@ -909,6 +927,20 @@ async function runScheduledPass(env, tenantId) {
        limit 1`,
       [tenantId, HIDDEN_STAGES, CLOSED_STAGES]
     );
+    // Nothing else due: catch up closed projects for the graphs and the
+    // records-by-type card (2026-12-22), which otherwise refresh monthly.
+    if (countDue.length === 0) {
+      const line = await backfillHistory(env, tenantId, lastRemaining);
+      if (line) { log.push(line); return log; }
+      countDue = await dbQuery(
+        env,
+        `select project_id from portfolio_projects
+         where tenant_id = $1 and name is not null and active is not false
+           and coalesce(stage, 'None') <> all($2::text[]) and counts_by_type is null
+         order by counts_at desc nulls last limit 1`,
+        [tenantId, HIDDEN_STAGES]
+      );
+    }
     if (countDue.length > 0) {
       // Nothing refreshed this run means no fresh reading — one cheap request finds out.
       if (lastRemaining == null) {
@@ -922,7 +954,7 @@ async function runScheduledPass(env, tenantId) {
       } catch (e) {
         if (e instanceof RateBudgetExhausted || /\b429\b|rate limit/i.test(e.message)) throw new RateBudgetExhausted(e.message);
         // Don't retry a failing project every minute — try again tomorrow.
-        await saveProjectCounts(env, tenantId, projectId, {});
+        await saveProjectCounts(env, tenantId, projectId, { byType: {} });
         log.push(`count failed ${projectId}: ${e.message}`);
       }
     }
@@ -931,6 +963,33 @@ async function runScheduledPass(env, tenantId) {
     log.push(e.message ? `stopped: ${e.message}` : 'stopped early to leave requests for PMs');
   }
   return log;
+}
+
+// Cost by month + client for up to two projects that have none yet (~4 calls
+// each; see history.js). A project whose lists can't be read is stamped 1970 so
+// it isn't retried every minute; its next normal refresh fills it in.
+async function backfillHistory(env, tenantId, remaining) {
+  await ensureHistorySchema(env);
+  const due = await dbQuery(
+    env,
+    `select project_id from portfolio_projects
+     where tenant_id = $1 and name is not null and cost_months_at is null and coalesce(stage, 'None') <> all($2::text[])
+     order by procore_created_at desc nulls last limit 2`,
+    [tenantId, HIDDEN_STAGES]
+  );
+  let left = remaining;
+  const done = [];
+  for (const { project_id } of due) {
+    if (left != null && left < RESERVED_REQUESTS + 6) break;
+    const actuals = await fetchProjectActuals(env, project_id);
+    if (actuals.refused) throw rateLimited(actuals.refused);
+    left = actuals.remaining;
+    if (!(await saveProjectHistory(env, tenantId, project_id, actuals))) {
+      await dbQuery(env, `update portfolio_projects set cost_months_at = 'epoch' where tenant_id = $1 and project_id = $2`, [tenantId, project_id]);
+    }
+    done.push(project_id);
+  }
+  return due.length ? `history: ${done.join(', ') || 'waiting for requests'}` : null;
 }
 
 // Einbau ID (auth-worker, the suite's shared login). Only accounts granted

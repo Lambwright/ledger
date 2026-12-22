@@ -42,6 +42,8 @@ export const api = {
   saveSharedView: ({ id, name, config }) => call("save_shared_view", { id, name, config }),
   // One month's crew hours and invoicing per project ("YYYY-MM").
   monthFigures: (month) => call("month_figures", { month }),
+  // Hours, invoicing and cost per project per month, for the graphs.
+  history: () => call("history"),
   deleteSharedView: (id) => call("delete_shared_view", { id }),
   // Overnight reconciling digest — LEDGER admins only (checked by the worker).
   reconcileDigest: () => call("reconcile_digest"),
