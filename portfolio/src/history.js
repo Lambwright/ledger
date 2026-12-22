@@ -20,6 +20,8 @@ export const NO_CLIENT = "No client on contract";
 // A project whose cost by month is loaded (1970 = LEDGER couldn't read it).
 const hasCostHistory = (p) => p.cost_months_at && new Date(p.cost_months_at).getFullYear() > 2000;
 
+const COST_READY = 0.9;
+
 const empty = () => ({ hours: 0, invoiced: 0, invoices: 0, cost: 0, marginInvoiced: 0, projects: 0 });
 
 export function buildHistory(rows, projects) {
@@ -55,7 +57,13 @@ export function buildHistory(rows, projects) {
   }
   // Only projects with money or hours can be missing anything.
   const active = projects.filter((p) => n(p.jtd_cost) || n(p.invoiced));
-  return { months: list, clients, costLoaded: active.filter(hasCostHistory).length, costTotal: active.length };
+  // Share of the money (cost + invoicing) on projects whose costs are loaded. Below
+  // COST_READY a handful of projects would pass for the company, so nothing is drawn.
+  const size = (p) => Math.abs(n(p.jtd_cost) || 0) + Math.abs(n(p.invoiced) || 0);
+  const total = active.reduce((sum, p) => sum + size(p), 0);
+  const loaded = active.filter(hasCostHistory);
+  const share = total > 0 ? loaded.reduce((sum, p) => sum + size(p), 0) / total : 0;
+  return { months: list, clients, costLoaded: loaded.length, costTotal: active.length, costReady: share >= COST_READY };
 }
 
 // Margin % over the `span` months ending at index i; null when nothing was invoiced.

@@ -401,3 +401,16 @@ create table if not exists procore_rate_window (
   calls integer not null default 0,
   updated_at timestamptz not null default now()
 );
+
+-- Project notes on the dashboard (worker/src/notes.js): a shared timeline per
+-- project. Rows are only ever added, never edited or deleted by LEDGER.
+create table if not exists project_notes (
+  id bigint generated always as identity primary key,
+  tenant_id text not null,
+  project_id text not null,
+  body text not null,
+  created_by text not null,       -- Einbau ID username
+  created_by_name text,
+  created_at timestamptz not null default now()
+);
+create index if not exists project_notes_project on project_notes (tenant_id, project_id, created_at desc);

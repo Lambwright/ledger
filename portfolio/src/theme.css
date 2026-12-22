@@ -512,9 +512,11 @@ button:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outlin
 .chart-tip-row strong { font-variant-numeric: tabular-nums; margin-right: 6px; }
 .chart-tip-row span:last-child { color: var(--text-secondary); }
 
-/* The project's name stays put while the list scrolls sideways. */
+/* The project name (left) and notes (right) stay put when the list scrolls sideways. */
+.portfolio-table .cell-notes { position: sticky; right: 0; z-index: 1; width: 44px; min-width: 44px; padding: 0 4px; text-align: center; background: var(--bg-card); box-shadow: -1px 0 0 var(--border-color); }
 .portfolio-table .cell-name { position: sticky; left: 0; z-index: 1; background: var(--bg-card); }
-.portfolio-table .row-open .cell-name { background: color-mix(in srgb, var(--accent) 6%, var(--bg-card)); }
+.portfolio-scroll .table th.cell-notes, .portfolio-scroll .table th.cell-name { z-index: 3; }
+.portfolio-table .row-open .cell-notes, .portfolio-table .row-open .cell-name { background: color-mix(in srgb, var(--accent) 6%, var(--bg-card)); }
 
 @media (max-width: 1100px) {
   .filter-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
@@ -529,6 +531,24 @@ button:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outlin
   .size-S { grid-column: span 6; }
   .portfolio-table .cell-name { position: static; }
 }
+
+/* ---- Project notes (components/ProjectNotes.jsx) ---- */
+.notes-btn { position: relative; display: inline-flex; padding: 6px; border: none; border-radius: var(--radius-sm); background: none; color: var(--text-tertiary); cursor: pointer; }
+.notes-btn:hover, .notes-btn:focus-visible { color: var(--text-primary); background: var(--border-color); }
+.notes-btn.has-notes { color: var(--text-primary); }
+.notes-badge { position: absolute; top: -1px; right: -3px; min-width: 15px; height: 15px; padding: 0 4px; border-radius: 8px; background: var(--accent); color: #111; font-size: 10px; font-weight: 700; line-height: 15px; text-align: center; }
+.notes-modal { width: min(620px, 100%); position: relative; }
+.notes-title { margin: 4px 28px 2px 0; font-size: 17px; }
+.notes-form { display: flex; flex-direction: column; gap: 8px; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.notes-form textarea { width: 100%; padding: 9px 11px; font-size: 13px; resize: vertical; font: inherit; line-height: 1.5; }
+.notes-actions, .notes-meta { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.notes-list { list-style: none; margin: 0; padding: 0 0 0 16px; border-left: 2px solid var(--border-color); display: flex; flex-direction: column; gap: 16px; }
+.notes-list li { position: relative; }
+.notes-list li::before { content: ""; position: absolute; left: -22px; top: 5px; width: 10px; height: 10px; border-radius: 50%; background: var(--accent); }
+.notes-list p { margin: 4px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.5; }
+.notes-meta { font-size: 12px; }
+.notes-meta time { color: var(--text-secondary); }
 
 /* ---- PDF report (components/PrintReport.jsx) ---- */
 .print-only { display: none; }

@@ -16,6 +16,7 @@ import { downloadXlsx } from "./exportXlsx.js";
 import CardBoard, { cleanLayout, defaultLayout } from "./components/CardBoard.jsx";
 import ExportMenu from "./components/ExportMenu.jsx";
 import { Field, FilterToggle } from "./components/Filters.jsx";
+import { NotesButton, NotesDialog } from "./components/ProjectNotes.jsx";
 import PrintReport from "./components/PrintReport.jsx";
 import { buildHistory } from "./history.js";
 import { LEDGER_VIEWS } from "./ledgerViews.js";
@@ -90,6 +91,10 @@ export default function App() {
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [printing, setPrinting] = useState(null); // null | "landscape" | "portrait"
 
+  const [noteCounts, setNoteCounts] = useState({}); // project_id → how many notes
+  const [canAddNotes, setCanAddNotes] = useState(false);
+  const [notesFor, setNotesFor] = useState(null); // the project whose notes are open
+
   const [openId, setOpenId] = useState(null);
   const [refreshingId, setRefreshingId] = useState(null);
   const [countingIds, setCountingIds] = useState(() => new Set());
@@ -133,6 +138,8 @@ export default function App() {
     setUser(null);
     setCardLayout(defaultLayout());
     setHistoryRows(null);
+    setNotesFor(null);
+    setNoteCounts({});
     setProjects([]);
     setAuthState("out");
   }, []);
@@ -157,6 +164,8 @@ export default function App() {
       .list()
       .then((data) => {
         setProjects(data.projects || []);
+        setNoteCounts(data.noteCounts || {});
+        setCanAddNotes(data.canAddNotes === true);
         // Bulk reconcile is a HELM tool permission (admins always have it).
         setIsAdmin(data.canBulkReconcile === true || (data.canBulkReconcile === undefined && data.isLedgerAdmin === true));
         setCanPublishViews(data.canPublishViews === true || (data.canPublishViews === undefined && data.isLedgerAdmin === true));
@@ -346,7 +355,7 @@ export default function App() {
   const selectedProjects = projects.filter((p) => selected.has(p.project_id));
   const allSelected = selectable.length > 0 && selectable.every((p) => selected.has(p.project_id));
   const visibleColumns = resolveColumns(columnSetup);
-  const colCount = visibleColumns.length + (isAdmin ? 1 : 0);
+  const colCount = visibleColumns.length + 1 + (isAdmin ? 1 : 0); // + notes, + checkboxes
 
   // Saved straight away; a failed save keeps the change on screen and says so.
   // On "My default" a column change saves straight away; inside a view it
@@ -795,12 +804,13 @@ export default function App() {
                   </th>
                 )}
                 {visibleColumns.map((c) => (
-                  <th key={c.key} className={c.num ? "num" : ""} title={COLUMN_TIPS[c.key]} aria-sort={sort.key === c.key ? (sort.dir === "asc" ? "ascending" : "descending") : "none"}>
+                  <th key={c.key} className={c.key === "name" ? "cell-name" : c.num ? "num" : ""} title={COLUMN_TIPS[c.key]} aria-sort={sort.key === c.key ? (sort.dir === "asc" ? "ascending" : "descending") : "none"}>
                     <button type="button" className="th-sort" onClick={() => toggleSort(c.key)}>
                       {c.label}{sort.key === c.key ? (sort.dir === "asc" ? " ▲" : " ▼") : ""}
                     </button>
                   </th>
                 ))}
+                <th className="cell-notes"><span className="sr-only">Notes</span></th>
               </tr>
             </thead>
             <tbody>
@@ -825,6 +835,9 @@ export default function App() {
                       </td>
                     )}
                     {visibleColumns.map((c) => <Fragment key={c.key}>{c.cell(p, { isAdmin, isLedgerAdmin })}</Fragment>)}
+                    <td className="cell-notes" onClick={(e) => e.stopPropagation()}>
+                      <NotesButton project={p} count={noteCounts[p.project_id] || 0} onOpen={() => setNotesFor(p)} />
+                    </td>
                   </tr>,
                   isOpen && (
                     <tr key={`${p.project_id}-detail`} className="detail-row">
@@ -888,6 +901,12 @@ export default function App() {
           </table>
         </div>
       </div>
+      {notesFor && (
+        <NotesDialog
+          project={notesFor} canAdd={canAddNotes} onUnauthorized={handleLogout} onClose={() => setNotesFor(null)}
+          onCount={(count) => setNoteCounts((prev) => ({ ...prev, [notesFor.project_id]: count }))}
+        />
+      )}
       {printing && (
         <PrintReport
           orientation={printing}

@@ -48,6 +48,7 @@ import { listSharedViews, saveSharedView, deleteSharedView } from './views.js';
 import { watchRefusals, einbauAppHeader, clientHeaders } from './security.js';
 import { monthFigures } from './hours.js';
 import { portfolioHistory } from './history.js';
+import { noteCounts, listNotes, addNote } from './notes.js';
 import { invoicePanelDetail } from './invoicepanel.js';
 import { listBackupFiles } from './ticketbackup.js';
 import { listLedgerRuns, planRunDeletion, deleteRun } from './invoicedelete.js';
@@ -944,7 +945,10 @@ async function handlePortfolio(request, env) {
       prefs: await getPrefs(env, tenantId, user.username).catch(() => ({})),
       // Views LEDGER admins have published for everyone — see views.js.
       sharedViews: await listSharedViews(env, tenantId).catch(() => []),
+      // How many notes each project has — see notes.js.
+      noteCounts: await noteCounts(env, tenantId).catch(() => ({})),
       // For showing/hiding controls only — every action below re-checks.
+      canAddNotes: can.write(level),
       ledgerRole: level,
       isLedgerAdmin: level === 'admin',
       canBulkReconcile: can.bulkReconcile(level, user),
@@ -1032,6 +1036,13 @@ async function handlePortfolio(request, env) {
   // (history.js) — every level, DB only.
   if (body.action === 'history') {
     return json(await portfolioHistory(env, tenantId), 200);
+  }
+  // Project notes (notes.js): every level reads them; adding one is a write.
+  if (body.action === 'project_notes' || body.action === 'add_project_note') {
+    if (!body.project_id) return json({ error: 'project_id is required' }, 400);
+    if (body.action === 'project_notes') return json({ notes: await listNotes(env, tenantId, body.project_id) }, 200);
+    if (!can.write(level)) return json({ error: 'You have view-only access to LEDGER.', code: 'view_only' }, 403);
+    return json({ notes: await addNote(env, tenantId, body.project_id, body.note, user) }, 200);
   }
   if (body.action === 'save_prefs') {
     return json(await savePref(env, tenantId, user.username, body.key, body.value), 200);

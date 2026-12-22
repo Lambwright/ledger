@@ -44,6 +44,9 @@ export const api = {
   monthFigures: (month) => call("month_figures", { month }),
   // Hours, invoicing and cost per project per month, for the graphs.
   history: () => call("history"),
+  // Project notes: a shared timeline per project (adding needs write access).
+  notes: (projectId) => call("project_notes", { project_id: projectId }),
+  addNote: (projectId, note) => call("add_project_note", { project_id: projectId, note }),
   deleteSharedView: (id) => call("delete_shared_view", { id }),
   // Overnight reconciling digest — LEDGER admins only (checked by the worker).
   reconcileDigest: () => call("reconcile_digest"),

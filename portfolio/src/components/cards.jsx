@@ -223,8 +223,8 @@ function CostsCard({ size, totals, hist }) {
               </div>
             </div>
           )}
-          <Recent hist={hist} value={(m) => m.cost} format={money} what="Cost" />
-          <CostNote hist={hist} what="The months cover" />
+          {hist?.costReady && <Recent hist={hist} value={(m) => m.cost} format={money} what="Cost" />}
+          <CostNote hist={hist} what={hist?.costReady ? "The months cover" : "Cost by month appears once LEDGER has loaded enough of it:"} />
         </>
       )}
     </>
@@ -281,14 +281,14 @@ function TrendCard({ size, hist, opts, setOpts }) {
   const marginName = span === 1 ? "Margin %" : "Margin %, 3-month average";
   const years = compare ? byYear(months, margin) : [];
   const yearHours = compare ? byYear(months, (all, i) => all[i].hours) : [];
-  const both = compare ? years.map((y) => y.name).filter((y) => yearHours.some((x) => x.name === y)) : [];
+  const both = !compare ? [] : !hist.costReady ? yearHours.map((y) => y.name) : years.map((y) => y.name).filter((y) => yearHours.some((x) => x.name === y));
   const pick = (list) => both.map((y) => list.find((x) => x.name === y));
   return (
     <>
       <div className="card-controls">
         <Choice label="Compare" value={compare ? "years" : "run"} options={[["run", "Timeline"], ["years", "Year over year"]]} onChange={(v) => setOpts({ compare: v })} />
         {!compare && <Choice label="Months" value={range} options={RANGES} onChange={(v) => setOpts({ range: v })} />}
-        <Choice label="Margin" value={String(span)} options={[["3", "3-month average"], ["1", "Each month"]]} onChange={(v) => setOpts({ smooth: v })} />
+        {hist.costReady && <Choice label="Margin" value={String(span)} options={[["3", "3-month average"], ["1", "Each month"]]} onChange={(v) => setOpts({ smooth: v })} />}
       </div>
       {compare && <YearLegend years={both} />}
       <PanelChart
@@ -297,16 +297,21 @@ function TrendCard({ size, hist, opts, setOpts }) {
         short={compare ? MONTH_NAMES : shortMonths(shown)}
         partial={compare ? -1 : shown.findIndex((m) => m.partial)}
         panels={[
-          { title: marginName, short: "Margin", kind: "line", height: h[0], floor: -100, format: pct, axisFormat: pct0,
-            series: compare ? pick(years) : [{ name: "Margin", values: shown.map((_, i) => margin(months, i + offset)) }] },
+          ...(hist.costReady ? [{ title: marginName, short: "Margin", kind: "line", height: h[0], floor: -100, format: pct, axisFormat: pct0,
+            series: compare ? pick(years) : [{ name: "Margin", values: shown.map((_, i) => margin(months, i + offset)) }] }] : []),
           { title: "Crew hours", kind: compare ? "line" : "bar", height: h[1], format: (v) => `${whole(v)} h`, axisFormat: compact,
             series: compare ? pick(yearHours) : [{ name: "Hours", values: shown.map((m) => m.hours) }] },
         ]}
       />
-      <span className="stat-caption">
+      {!hist.costReady && (
+        <span className="stat-caption">
+          The margin line appears once LEDGER has loaded costs for most of the money on these projects: {hist.costLoaded} of {hist.costTotal} projects so far. It works through the rest overnight.
+        </span>
+      )}
+      {hist.costReady && <span className="stat-caption">
         Invoiced less cost, by invoice date and cost date. One month can swing when costs land before their invoice; the 3-month average smooths that.
-      </span>
-      <CostNote hist={hist} />
+      </span>}
+      {hist.costReady && <CostNote hist={hist} />}
     </>
   );
 }
