@@ -154,9 +154,15 @@ function MarginCard({ size, totals, projects, period, opts, setOpts }) {
 const STATUSES = [["unbilled", "Unbilled"], ["billed", "Billed"], ["writtenOff", "Written off"], ["budgeted", "Budgeted"]];
 const TYPES = [["tm", "T&M tickets"], ["dc", "Direct costs"], ["cm", "Commitments"]];
 
-function RecordsCard({ size, totals, projects }) {
+// Active projects only, whatever the filters show (Ben, 2026-12-23): records on
+// a project set inactive are closed business. With no active project: dashes.
+function RecordsCard({ size, projects: shown }) {
+  const projects = useMemo(() => shown.filter((p) => p.active !== false), [shown]);
+  const totals = useMemo(() => totalsOf(projects), [projects]);
+  const none = projects.length === 0;
+  const count = (v) => (none ? "—" : v.toLocaleString());
   const split = useMemo(() => {
-    if (size !== "L") return null;
+    if (size !== "L" || projects.length === 0) return null;
     const withSplit = projects.filter((p) => p.counts_by_type?.tm);
     const rows = TYPES.map(([key, label]) => ({
       key, label,
@@ -164,18 +170,20 @@ function RecordsCard({ size, totals, projects }) {
     }));
     return { rows, projects: withSplit.length };
   }, [size, projects]);
-  if (size === "S") return <Stat value={totals.unbilled.toLocaleString()} sub="unbilled" />;
+  if (size === "S") return <Stat value={count(totals.unbilled)} sub="unbilled" />;
   return (
     <>
       <div className="record-counts">
         {STATUSES.map(([key, label]) => (
           <div key={key} className={`record-count${key === "unbilled" ? " record-count-key" : ""}`}>
-            <span className={`stat-big${key === "unbilled" ? "" : " stat-big-muted"}`}>{totals[key].toLocaleString()}</span>
+            <span className={`stat-big${key === "unbilled" ? "" : " stat-big-muted"}`}>{count(totals[key])}</span>
             <span className="stat-caption">{label.toLowerCase()}</span>
           </div>
         ))}
       </div>
-      <span className="stat-caption">T&amp;M tickets, direct costs and commitments · counted on {totals.countedProjects} of {totals.projects} projects</span>
+      <span className="stat-caption">
+        {none ? "Only active projects are counted here." : <>T&amp;M tickets, direct costs and commitments · counted on {totals.countedProjects} of {totals.projects} active projects</>}
+      </span>
       {split && (
         <div className="card-split">
           <div>

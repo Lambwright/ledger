@@ -577,15 +577,20 @@ export default function App({ user, onSignOut }) {
   const selectedContract = contracts.find(c => String(c.id) === String(contractId)) || null;
   const contractBlocksCo = !!(hasApprovedPc && selectedContract && selectedContract.status !== 'Approved' &&
     (action === 'invoice' || action === 'draft') && !(action === 'invoice' && standalone));
+  // A standalone invoice copies its client from this contract. If that contract
+  // has no client set (Ben, 2026-12-23), the PM picks who to bill instead.
+  const clientContract = selectedContract || contracts.find(c => c.status === 'Approved') || null;
+  const noOwnerInvoice = action === 'invoice' && standalone && hasApprovedPc && clientContract?.hasOwner === false;
+  const needsBillTo = noPcInvoice || noOwnerInvoice;
   // A fresh project starts with no customer context.
   useEffect(() => {
     setBillingCtx(null); setOwnerVendorId(''); setNoPcConfirmed(false);
     setAccountingMethod('unit'); setContractorId(''); setArchitectId('');
   }, [projectId]);
-  // Invoicing with no approved Prime Contract: standalone, and load who to bill.
+  // No approved Prime Contract (always standalone), or one with no client: load who to bill.
   useEffect(() => {
-    if (!noPcInvoice || loading) return;
-    setStandalone(true);
+    if (!needsBillTo || loading) return;
+    if (noPcInvoice) setStandalone(true);
     if (billingCtx || !projectId) return;
     getBillingContext({ projectId })
       .then((ctx) => {
@@ -597,7 +602,7 @@ export default function App({ user, onSignOut }) {
         setBillingCtx({ customer: null, vendors: [], people: [] });
         setError(`Couldn't load the project's customer: ${e.message}`);
       });
-  }, [noPcInvoice, loading, billingCtx, projectId]);
+  }, [needsBillTo, noPcInvoice, loading, billingCtx, projectId]);
   // The picked customer isn't in the project's Directory (2026-11-23).
   const billToNotInProject = (billingCtx?.vendors || []).find(v => v.id === ownerVendorId && v.notInProject) || null;
 
@@ -1403,6 +1408,7 @@ export default function App({ user, onSignOut }) {
           primeContractId: contractId, groupBy, rateOverrides, markupPercent, cmMarkupPercent, dcGroupBy, cmGroupBy, title: coTitle, onProgress,
           standalone: kind === 'invoice' && standalone,
           ...(kind === 'invoice' && !hasApprovedPc ? { ownerVendorId, contractorId, architectId, primeContractId: null } : {}),
+          ...(kind === 'invoice' && noOwnerInvoice ? { ownerVendorId } : {}),
           ...(kind === 'invoice' && standalone ? { accountingMethod } : {}),
           // Preview is mandatory (the settings screen's button only ever
           // leads to preview, never straight to this) — editedLines is
@@ -3317,7 +3323,7 @@ export default function App({ user, onSignOut }) {
                   <>
                     <div className="settings-section-header">General</div>
 
-                    {noPcInvoice && (
+                    {needsBillTo && (
                       <>
                         <label className="action-bar-field">
                           <span>Bill to</span>
@@ -3336,6 +3342,16 @@ export default function App({ user, onSignOut }) {
                             won't put it on a contract. Add the company to the project (Directory → Companies), then reopen LEDGER.
                           </div>
                         )}
+                        {noOwnerInvoice && (
+                          <div className="context-note">
+                            {clientContract.title ? `"${clientContract.title}"` : 'This Prime Contract'} has no client set in Procore, so choose
+                            who to bill. This only goes on the new contract; add the client to the original in Procore.
+                          </div>
+                        )}
+                      </>
+                    )}
+                    {noPcInvoice && (
+                      <>
                         <label className="action-bar-field">
                           <span>Contractor</span>
                           <select value={contractorId} onChange={e => setContractorId(e.target.value)}>
@@ -3383,7 +3399,7 @@ export default function App({ user, onSignOut }) {
                     )}
                     {action === 'invoice' && standalone && !noPcInvoice && (
                       <div className="context-note">
-                        LEDGER creates a new Prime Contract for the same client with these items as its lines, approves it,
+                        LEDGER creates a new Prime Contract for {noOwnerInvoice ? 'the client you pick' : 'the same client'} with these items as its lines, approves it,
                         and invoices it at 100%. Use it for costs that shouldn't sit on the main contract, like pass-through materials.
                       </div>
                     )}
@@ -3750,8 +3766,8 @@ export default function App({ user, onSignOut }) {
                   <div className="action-bar-buttons">
                     <button
                       className="generate-btn" onClick={loadPreview}
-                      disabled={previewLoading || noPcDraft || (noPcInvoice && (!ownerVendorId || billToNotInProject)) || (action === 'invoice' && standalone && !coTitle.trim())}
-                      title={noPcDraft ? 'No approved Prime Contract — use Create Invoice' : noPcInvoice && !ownerVendorId ? 'Choose who to bill' : noPcInvoice && billToNotInProject ? 'Add the customer to the project Directory in Procore first' : action === 'invoice' && standalone && !coTitle.trim() ? 'Enter a title for the new Prime Contract' : undefined}
+                      disabled={previewLoading || noPcDraft || (needsBillTo && (!ownerVendorId || billToNotInProject)) || (action === 'invoice' && standalone && !coTitle.trim())}
+                      title={noPcDraft ? 'No approved Prime Contract — use Create Invoice' : needsBillTo && !ownerVendorId ? 'Choose who to bill' : needsBillTo && billToNotInProject ? 'Add the customer to the project Directory in Procore first' : action === 'invoice' && standalone && !coTitle.trim() ? 'Enter a title for the new Prime Contract' : undefined}
                     >
                       {previewLoading ? <BusyLabel fallback="Loading preview…" /> : 'Preview →'}
                     </button>

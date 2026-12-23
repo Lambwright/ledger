@@ -1257,7 +1257,9 @@ async function findPrimeContracts(env, projectId) {
   }
   return data.map(c => ({
     id: c.id, title: c.title || null, number: c.number || null, status: c.status,
-    accountingMethod: c.accounting_method || null
+    accountingMethod: c.accounting_method || null,
+    // False = nobody set the contract's client, so a standalone invoice can't copy it.
+    hasOwner: Boolean(c.vendor?.id)
   }));
 }
 

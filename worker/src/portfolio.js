@@ -148,14 +148,24 @@ const BACKGROUND_CALLS_PER_HOUR_DAYTIME = 0;
 const backgroundBudget = () => (isQuietHours() ? BACKGROUND_CALLS_PER_HOUR : BACKGROUND_CALLS_PER_HOUR_DAYTIME);
 const RECENT_CHANGE_HOURS = 2; // daytime: only changes newer than this
 
+// Longer hours while the office is closed for Christmas 2026 (Ben, 2026-12-23):
+// 6 pm – 7 am from Dec 23, and all of Christmas Day. Each date is Eastern; the
+// entries do nothing once their dates pass.
+const HOLIDAY_HOURS = {
+  '2026-12-23': { from: 18 },
+  '2026-12-24': { until: 7, from: 18 },
+  '2026-12-25': { from: 0 }
+};
+
 export function isQuietHours(date = new Date()) {
   const parts = Object.fromEntries(
-    new Intl.DateTimeFormat('en-CA', { timeZone: QUIET_TZ, weekday: 'short', hour: 'numeric', hourCycle: 'h23' })
+    new Intl.DateTimeFormat('en-CA', { timeZone: QUIET_TZ, year: 'numeric', month: '2-digit', day: '2-digit', weekday: 'short', hour: 'numeric', hourCycle: 'h23' })
       .formatToParts(date)
       .map((p) => [p.type, p.value])
   );
   const hour = Number(parts.hour);
-  return parts.weekday === 'Sat' || parts.weekday === 'Sun' || hour >= 21 || hour < 6;
+  const { from = 21, until = 6 } = HOLIDAY_HOURS[`${parts.year}-${parts.month}-${parts.day}`] || {};
+  return parts.weekday === 'Sat' || parts.weekday === 'Sun' || hour >= from || hour < until;
 }
 
 async function procoreGet(env, path) {

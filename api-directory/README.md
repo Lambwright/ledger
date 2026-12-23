@@ -194,6 +194,7 @@ The same list has `status` and `work_performed_on_date` (`YYYY-MM-DD`). Status v
   - The legacy view's Export → PDF is the web route `https://us02.procore.com/{pid}/project/prime_contracts/{pc}/payment_applications/{id}/pdf.pdf`. It needs a signed-in browser session; LEDGER's token doesn't work on it.
   - It redirects to a signed S3 link (`procore-pdf-ca01…`) that expires after 60 seconds and downloads with no auth.
   - On these projects the old `app.procore.com/{pid}/project/...` paths return 404; `us02.procore.com` works.
+- **A contract's owner / client (2026-12-23):** v1.0 `GET /rest/v1.0/prime_contracts?project_id=` returns a full `vendor` object per contract; LEDGER treats a missing one as "no client set". v2.0 `PATCH /rest/v2.0/companies/{cid}/projects/{pid}/prime_contracts/{id}` with `{vendor_id}` sets it, even on an Approved contract (200, read back). `GET /rest/v1.0/companies/{cid}/vendors?filters[search]=` returned a 404 page.
 - **Reading a prime contract (2026-12-17):** v2.0 `GET /rest/v2.0/companies/{cid}/projects/{pid}/prime_contracts/{id}` works. v1.0 `GET /rest/v1.0/prime_contracts/{id}?project_id=` returned 404 on the same contracts.
 - **Old-ERP projects (QuickBooks era, e.g. early 2025 jobs):** the sync made **one prime contract per invoice**, with `origin_data` = the old ERP's invoice id. A new standalone contract on such a project takes the next contract number.
 - **Prime Change Order attachments (verified live 2026-11-05 on the test project's draft CO 562949958554401):** this is NOT the invoice method. Use the two-step upload:
